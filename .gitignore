@@ -97,14 +97,13 @@ external/
 # Git worktrees (local development only)
 worktrees/
 
-# Large generated datasets — regenerable via src/synthetic/generate_graph_datasets.py
-# (GitHub rejects single files > 100MB)
-data/generated/large_g0100000_*.txt
+# Large generated datasets — regenerable via prepare_benchmark_data.py
+# 100k (19MB) tracked; 500k/1M excluded (GitHub hard-blocks > 100MB)
 data/generated/large_g0500000_*.txt
 data/generated/large_g1000000_*.txt
 
-# SPMF datasets — user downloads manually
-data/spmf/*.txt
+# SPMF datasets — tracked so teammates don't need to download manually
+# NCI-H23.txt uses NCI1 as substitute (same SPMF format)
 
 # Benchmark CSV produced locally; regenerate on server
 results/benchmarks/parallel_summary.csv

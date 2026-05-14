@@ -1,0 +1,107 @@
+{
+  "dataset": "G:\\Other computers\\My Laptop\\frequent_subgraph_mining_vi_detailed_package\\data\\reference\\contextTKG_reconstructed.txt",
+  "graphs": 3,
+  "minsup": 3,
+  "k": 3,
+  "max_edges": 3,
+  "results": {
+    "gspan_frequent": 3,
+    "cgspan_closed": 1,
+    "tkg_topk": 3
+  },
+  "gspan": {
+    "algorithm": "gSpan",
+    "count": 3,
+    "patterns": [
+      {
+        "idx": 0,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 0,
+        "vertex_label": "10"
+      },
+      {
+        "idx": 1,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 0,
+        "vertex_label": "11"
+      },
+      {
+        "idx": 2,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 1,
+        "vertex_label": null
+      }
+    ]
+  },
+  "cgspan": {
+    "algorithm": "cgSpan",
+    "count": 1,
+    "patterns": [
+      {
+        "idx": 0,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 1,
+        "vertex_label": null
+      }
+    ]
+  },
+  "tkg": {
+    "algorithm": "TKG",
+    "count": 3,
+    "patterns": [
+      {
+        "idx": 0,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 0,
+        "vertex_label": "10"
+      },
+      {
+        "idx": 1,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 0,
+        "vertex_label": "11"
+      },
+      {
+        "idx": 2,
+        "support": 3,
+        "graph_ids": [
+          0,
+          1,
+          2
+        ],
+        "edges": 1,
+        "vertex_label": null
+      }
+    ]
+  }
+}

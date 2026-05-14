@@ -1,0 +1,5 @@
+dataset_name,graphs,vertices_per_graph,edges_per_graph,max_edges,minsup_absolute,k,gspan_patterns,cgspan_patterns,tkg_patterns,gspan_sec,cgspan_sec,tkg_sec,total_sec
+synth_g050_v10_e12_seed42,50,10,12,3,5,10,86,78,11,0.0146,0.7271,0.0266,0.7683
+synth_g100_v10_e12_seed42,100,10,12,3,10,10,74,68,10,0.0356,0.0295,0.0112,0.0763
+synth_g200_v10_e12_seed42,200,10,12,3,20,10,72,67,10,0.0586,0.0541,0.0698,0.1825
+synth_g300_v10_e12_seed42,300,10,12,3,30,10,75,70,10,0.0605,0.0733,0.024,0.1577

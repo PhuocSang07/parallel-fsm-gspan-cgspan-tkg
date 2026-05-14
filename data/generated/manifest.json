@@ -1,0 +1,46 @@
+[
+  {
+    "name": "synth_g050_v10_e12_seed42",
+    "graph_count": 50,
+    "vertices_per_graph": 10,
+    "edges_per_graph": 12,
+    "seed": 42,
+    "path_motif_probability": 0.7,
+    "triangle_motif_probability": 0.5,
+    "fork_motif_probability": 0.4,
+    "file": "synth_g050_v10_e12_seed42.txt"
+  },
+  {
+    "name": "synth_g100_v10_e12_seed42",
+    "graph_count": 100,
+    "vertices_per_graph": 10,
+    "edges_per_graph": 12,
+    "seed": 42,
+    "path_motif_probability": 0.7,
+    "triangle_motif_probability": 0.5,
+    "fork_motif_probability": 0.4,
+    "file": "synth_g100_v10_e12_seed42.txt"
+  },
+  {
+    "name": "synth_g200_v10_e12_seed42",
+    "graph_count": 200,
+    "vertices_per_graph": 10,
+    "edges_per_graph": 12,
+    "seed": 42,
+    "path_motif_probability": 0.7,
+    "triangle_motif_probability": 0.5,
+    "fork_motif_probability": 0.4,
+    "file": "synth_g200_v10_e12_seed42.txt"
+  },
+  {
+    "name": "synth_g300_v10_e12_seed42",
+    "graph_count": 300,
+    "vertices_per_graph": 10,
+    "edges_per_graph": 12,
+    "seed": 42,
+    "path_motif_probability": 0.7,
+    "triangle_motif_probability": 0.5,
+    "fork_motif_probability": 0.4,
+    "file": "synth_g300_v10_e12_seed42.txt"
+  }
+]

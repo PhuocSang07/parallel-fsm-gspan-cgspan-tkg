@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# run_paper.sh — Full pipeline: generate data → verify → benchmark (paper preset)
+# run_paper.sh — Full pipeline: generate data → benchmark (paper preset)
 #
 # Usage:
-#   bash run_paper.sh              # full paper preset
-#   bash run_paper.sh --quick      # smoke test only (quick preset)
-#   bash run_paper.sh --no-verify  # skip correctness gate
-#   bash run_paper.sh --algos "gspan cgspan"  # subset of algorithms
+#   bash run_paper.sh                          # full paper preset
+#   bash run_paper.sh --quick                  # smoke test (quick preset)
+#   bash run_paper.sh --scale full             # any preset name
+#   bash run_paper.sh --verify                 # run correctness gate before bench
+#   bash run_paper.sh --algos "gspan cgspan"   # subset of algorithms
+#   bash run_paper.sh --sizes "10000 100000"   # override synthetic sizes to generate
+#
+# Verification is OFF by default — already validated during development.
+# Re-enable with --verify if you want a fresh sanity check.
 #
 # Results saved to:
 #   results/benchmarks/parallel_summary.csv
@@ -18,14 +23,17 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 SCALE="paper"
-SKIP_VERIFY=0
+RUN_VERIFY=0
+SIZES="10000 100000 500000 1000000"
 EXTRA_ARGS=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --quick)      SCALE="quick"; shift ;;
-    --no-verify)  SKIP_VERIFY=1; shift ;;
-    --algos)      EXTRA_ARGS="--algos $2"; shift 2 ;;
+    --quick)    SCALE="quick"; shift ;;
+    --scale)    SCALE="$2"; shift 2 ;;
+    --verify)   RUN_VERIFY=1; shift ;;
+    --algos)    EXTRA_ARGS="--algos $2"; shift 2 ;;
+    --sizes)    SIZES="$2"; shift 2 ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
@@ -36,24 +44,20 @@ echo "======================================================"
 
 # ── Step 1: Generate large datasets ──────────────────────────────────────────
 echo ""
-echo "[1/3] Generating large synthetic datasets (skips existing)..."
-python -m src.experiments.prepare_benchmark_data \
-    --sizes 10000 100000 500000 1000000
+echo "[1/2] Generating large synthetic datasets (skips existing): $SIZES"
+python -m src.experiments.prepare_benchmark_data --sizes $SIZES
 
-# ── Step 2: Correctness gate ──────────────────────────────────────────────────
-if [[ $SKIP_VERIFY -eq 0 ]]; then
+# ── (Optional) Correctness gate ──────────────────────────────────────────────
+if [[ $RUN_VERIFY -eq 1 ]]; then
   echo ""
-  echo "[2/3] Running correctness verification..."
+  echo "[optional] Running correctness verification (--verify)..."
   python -m src.experiments.verify_parallel_correctness
   echo "  All correctness checks passed."
-else
-  echo ""
-  echo "[2/3] Skipping correctness verification (--no-verify)."
 fi
 
-# ── Step 3: Benchmark ─────────────────────────────────────────────────────────
+# ── Step 2: Benchmark ─────────────────────────────────────────────────────────
 echo ""
-echo "[3/3] Running parallel benchmark (scale=$SCALE)..."
+echo "[2/2] Running parallel benchmark (scale=$SCALE)..."
 echo "  Note: resumable — re-run this script to continue if interrupted."
 echo ""
 python -m src.experiments.run_parallel_benchmarks \

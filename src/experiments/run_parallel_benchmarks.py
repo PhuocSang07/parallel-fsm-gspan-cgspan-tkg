@@ -1,28 +1,36 @@
 """Parallel-vs-sequential benchmark sweep for gSpan, cgSpan, TKG.
 
-Sweeps (algo, strategy, dataset, workers, minsup); 3 runs/config; reports
-median runtime; computes speedup = T_seq / T_parallel.
+Sweeps (algo, strategy, dataset, workers, minsup); reports median runtime;
+computes speedup = T_seq / T_parallel.
 
-Outputs:
-  results/benchmarks/parallel_summary.csv
-  results/figures/parallel_speedup_<dataset>.png
-  results/figures/parallel_scalability_<algo>.png
-  results/figures/parallel_strategy_compare.png
+Presets (--scale flag):
+  quick  — synth_100/300 + large_1k, MAX_EDGES=3, 1 run/config (smoke test)
+  default— small + medium (up to 5k), MAX_EDGES=3, 3 runs/config
+  full   — adds 10k, 100k, 500k, 1M; MAX_EDGES=3; 1 run/config; TKG
+           uses adaptive minsup_floor (5% of |DB|) to stay tractable
+  paper  — full + 3 runs/config + MAX_EDGES in {3, 5} (long-running)
+
+SPMF real datasets in data/spmf/{Chemical_340,Compound_422,NCI-H23}.txt
+are auto-detected and added to every preset.
 
 Resumable: existing CSV rows are skipped on re-run.
 
 Run:
-    python -m src.experiments.run_parallel_benchmarks
+    python -m src.experiments.run_parallel_benchmarks                  # default
+    python -m src.experiments.run_parallel_benchmarks --scale quick
+    python -m src.experiments.run_parallel_benchmarks --scale full
+    python -m src.experiments.run_parallel_benchmarks --scale paper
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import math
 import statistics
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -43,26 +51,89 @@ from src.tkg.tkg_parallel import tkg_data_parallel, tkg_task_parallel
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Sweep configuration — tractable defaults; scale up by editing these.
+# Sweep configuration via presets (see --scale flag).
 # ─────────────────────────────────────────────────────────────────────────────
 
-DATASETS = [
-    ("synth_100", "data/generated/synth_g100_v10_e12_seed42.txt"),
-    ("synth_300", "data/generated/synth_g300_v10_e12_seed42.txt"),
-    ("large_1k",  "data/generated/large_g01000_v10_e12_seed42.txt"),
-]
 
-# Optional: add SPMF real datasets when present (manual download → data/spmf/)
-for spmf_name in ("Chemical_340", "Compound_422", "NCI-H23"):
-    p = _ROOT / "data" / "spmf" / f"{spmf_name}.txt"
-    if p.exists():
-        DATASETS.append((spmf_name, f"data/spmf/{spmf_name}.txt"))
+def _build_synth_dataset_list(sizes: List[int]) -> List[Tuple[str, str]]:
+    """Map list of graph counts → (label, path) tuples, skipping missing files."""
+    out: List[Tuple[str, str]] = []
+    for n in sizes:
+        if n < 1000:
+            # synth_g050…300 are committed to git under this naming
+            label = f"synth_{n:03d}"
+            path = f"data/generated/synth_g{n:03d}_v10_e12_seed42.txt"
+        else:
+            label = f"large_{n // 1000}k" if n < 1_000_000 else f"large_{n // 1_000_000}M"
+            path = f"data/generated/large_g{n:07d}_v10_e12_seed42.txt"
+        if (_ROOT / path).exists():
+            out.append((label, path))
+        else:
+            print(f"  (skip: {path} not present — run prepare_benchmark_data.py)")
+    return out
 
-MINSUP_RATIOS = [0.15, 0.20]
-WORKERS_SWEEP = [1, 2, 4, 8]
-MAX_EDGES = 3
+
+def _attach_spmf(datasets: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    """Auto-append SPMF real datasets if user has placed them in data/spmf/."""
+    out = list(datasets)
+    for spmf_name in ("Chemical_340", "Compound_422", "NCI-H23"):
+        p = _ROOT / "data" / "spmf" / f"{spmf_name}.txt"
+        if p.exists():
+            out.append((spmf_name, f"data/spmf/{spmf_name}.txt"))
+    return out
+
+
+@dataclass
+class Preset:
+    name: str
+    synth_sizes: List[int]
+    minsup_ratios: List[float]
+    workers_sweep: List[int]
+    max_edges_values: List[int]
+    runs_per_config: int
+    tkg_floor_ratio: float  # 0.0 = brute force minsup=1; e.g. 0.05 = 5 %
+
+
+PRESETS = {
+    "quick": Preset(
+        name="quick",
+        synth_sizes=[100, 300, 1000],
+        minsup_ratios=[0.15],
+        workers_sweep=[1, 2, 4],
+        max_edges_values=[3],
+        runs_per_config=1,
+        tkg_floor_ratio=0.10,
+    ),
+    "default": Preset(
+        name="default",
+        synth_sizes=[100, 300, 1000, 5000],
+        minsup_ratios=[0.15, 0.20],
+        workers_sweep=[1, 2, 4, 8],
+        max_edges_values=[3],
+        runs_per_config=3,
+        tkg_floor_ratio=0.05,
+    ),
+    "full": Preset(
+        name="full",
+        synth_sizes=[1000, 10_000, 100_000, 500_000, 1_000_000],
+        minsup_ratios=[0.15],
+        workers_sweep=[1, 2, 4, 8],
+        max_edges_values=[3],
+        runs_per_config=1,
+        tkg_floor_ratio=0.05,
+    ),
+    "paper": Preset(
+        name="paper",
+        synth_sizes=[1000, 10_000, 100_000, 500_000, 1_000_000],
+        minsup_ratios=[0.10, 0.15],
+        workers_sweep=[1, 2, 4, 8, 16],
+        max_edges_values=[3, 5],
+        runs_per_config=3,
+        tkg_floor_ratio=0.05,
+    ),
+}
+
 TKG_K = 10
-RUNS_PER_CONFIG = 3
 
 
 @dataclass
@@ -100,7 +171,7 @@ def _load_existing(csv_path: Path) -> set:
     )
 
 
-def _median_time(fn: Callable, *args, runs: int = RUNS_PER_CONFIG, **kwargs) -> Tuple[int, float]:
+def _median_time(fn: Callable, *args, runs: int, **kwargs) -> Tuple[int, float]:
     times: List[float] = []
     last_result = None
     for _ in range(runs):
@@ -112,6 +183,7 @@ def _median_time(fn: Callable, *args, runs: int = RUNS_PER_CONFIG, **kwargs) -> 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Per-algorithm wrappers — uniform signature for the sweep loop.
+# TKG variants accept an adaptive minsup_floor to keep large-DB runs tractable.
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -121,27 +193,31 @@ def _seq_caller(algo: str):
     if algo == "cgspan":
         return lambda g, m, me, _w: cgspan(g, m, me)
     if algo == "tkg":
-        return lambda g, m, me, _w: tkg(g, k=TKG_K, max_edges=me)
+        return lambda g, _m, me, _w: tkg(g, k=TKG_K, max_edges=me)
     raise ValueError(algo)
 
 
-def _task_caller(algo: str):
+def _task_caller(algo: str, tkg_floor: int):
     if algo == "gspan":
         return lambda g, m, me, w: gspan_task_parallel(g, m, me, workers=w)
     if algo == "cgspan":
         return lambda g, m, me, w: cgspan_task_parallel(g, m, me, workers=w)
     if algo == "tkg":
-        return lambda g, m, me, w: tkg_task_parallel(g, k=TKG_K, max_edges=me, workers=w)
+        return lambda g, _m, me, w: tkg_task_parallel(
+            g, k=TKG_K, max_edges=me, workers=w, minsup_floor=tkg_floor
+        )
     raise ValueError(algo)
 
 
-def _data_caller(algo: str):
+def _data_caller(algo: str, tkg_floor: int):
     if algo == "gspan":
         return lambda g, m, me, w: gspan_data_parallel(g, m, me, workers=w)
     if algo == "cgspan":
         return lambda g, m, me, w: cgspan_data_parallel(g, m, me, workers=w)
     if algo == "tkg":
-        return lambda g, m, me, w: tkg_data_parallel(g, k=TKG_K, max_edges=me, workers=w)
+        return lambda g, _m, me, w: tkg_data_parallel(
+            g, k=TKG_K, max_edges=me, workers=w, minsup_floor=tkg_floor
+        )
     raise ValueError(algo)
 
 
@@ -150,7 +226,39 @@ def _data_caller(algo: str):
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scale", choices=list(PRESETS), default="default",
+                        help="Preset (default: %(default)s)")
+    parser.add_argument("--algos", nargs="+",
+                        choices=["gspan", "cgspan", "tkg"],
+                        default=["gspan", "cgspan", "tkg"],
+                        help="Subset of algorithms to bench")
+    parser.add_argument("--no-spmf", action="store_true",
+                        help="Skip auto-appending SPMF real datasets")
+    return parser.parse_args()
+
+
 def main() -> int:
+    args = _parse_args()
+    preset = PRESETS[args.scale]
+    print(f"=== Preset: {preset.name} ===")
+    print(f"  synth_sizes     = {preset.synth_sizes}")
+    print(f"  minsup_ratios   = {preset.minsup_ratios}")
+    print(f"  workers_sweep   = {preset.workers_sweep}")
+    print(f"  max_edges       = {preset.max_edges_values}")
+    print(f"  runs_per_config = {preset.runs_per_config}")
+    print(f"  tkg_floor_ratio = {preset.tkg_floor_ratio}")
+    print(f"  algos           = {args.algos}")
+
+    datasets = _build_synth_dataset_list(preset.synth_sizes)
+    if not args.no_spmf:
+        datasets = _attach_spmf(datasets)
+    if not datasets:
+        print("ERROR: no datasets found. Run prepare_benchmark_data.py first.")
+        return 1
+    print(f"  datasets        = {[d[0] for d in datasets]}")
+
     bench_dir = _ROOT / "results" / "benchmarks"
     fig_dir = _ROOT / "results" / "figures"
     bench_dir.mkdir(parents=True, exist_ok=True)
@@ -168,40 +276,44 @@ def main() -> int:
                 "patterns", "median_sec", "runs",
             ])
 
-    for ds_name, ds_path in DATASETS:
+    for ds_name, ds_path in datasets:
         graphs = load_spmf_graphs(_ROOT / ds_path)
         n = len(graphs)
-        for ratio in MINSUP_RATIOS:
+        tkg_floor = max(2, math.ceil(preset.tkg_floor_ratio * n)) if preset.tkg_floor_ratio > 0 else 1
+
+        for ratio in preset.minsup_ratios:
             minsup_abs = max(2, math.ceil(ratio * n))
+            for max_edges in preset.max_edges_values:
 
-            for algo in ("gspan", "cgspan", "tkg"):
-                # Sequential reference (only once per algo × dataset × minsup)
-                seq_key = (algo, "seq", ds_name, round(ratio, 4), 1, MAX_EDGES)
-                if seq_key not in done:
-                    fn = _seq_caller(algo)
-                    pats, sec = _median_time(fn, graphs, minsup_abs, MAX_EDGES, 1)
-                    row = Row(algo, "seq", ds_name, n, ratio, minsup_abs, 1,
-                              MAX_EDGES, pats, sec, RUNS_PER_CONFIG)
-                    _append_row(csv_path, row)
-                    done.add(seq_key)
-                    print(f"  {algo:6s} seq  ds={ds_name:14s} m={ratio:.2f} | "
-                          f"{pats:4d}p / {sec:.3f}s")
-
-                # Parallel variants
-                for strat, caller_factory in (("task", _task_caller),
-                                              ("data", _data_caller)):
-                    for w in WORKERS_SWEEP:
-                        key = (algo, strat, ds_name, round(ratio, 4), w, MAX_EDGES)
-                        if key in done:
-                            continue
-                        fn = caller_factory(algo)
-                        pats, sec = _median_time(fn, graphs, minsup_abs, MAX_EDGES, w)
-                        row = Row(algo, strat, ds_name, n, ratio, minsup_abs, w,
-                                  MAX_EDGES, pats, sec, RUNS_PER_CONFIG)
+                for algo in args.algos:
+                    seq_key = (algo, "seq", ds_name, round(ratio, 4), 1, max_edges)
+                    if seq_key not in done:
+                        fn = _seq_caller(algo)
+                        pats, sec = _median_time(fn, graphs, minsup_abs, max_edges, 1,
+                                                  runs=preset.runs_per_config)
+                        row = Row(algo, "seq", ds_name, n, ratio, minsup_abs, 1,
+                                  max_edges, pats, sec, preset.runs_per_config)
                         _append_row(csv_path, row)
-                        done.add(key)
-                        print(f"  {algo:6s} {strat:4s} ds={ds_name:14s} "
-                              f"m={ratio:.2f} w={w} | {pats:4d}p / {sec:.3f}s")
+                        done.add(seq_key)
+                        print(f"  {algo:6s} seq  ds={ds_name:14s} "
+                              f"m={ratio:.2f} me={max_edges} | "
+                              f"{pats:4d}p / {sec:.3f}s")
+
+                    for strat, factory in (("task", _task_caller), ("data", _data_caller)):
+                        for w in preset.workers_sweep:
+                            key = (algo, strat, ds_name, round(ratio, 4), w, max_edges)
+                            if key in done:
+                                continue
+                            fn = factory(algo, tkg_floor)
+                            pats, sec = _median_time(fn, graphs, minsup_abs, max_edges, w,
+                                                      runs=preset.runs_per_config)
+                            row = Row(algo, strat, ds_name, n, ratio, minsup_abs, w,
+                                      max_edges, pats, sec, preset.runs_per_config)
+                            _append_row(csv_path, row)
+                            done.add(key)
+                            print(f"  {algo:6s} {strat:4s} ds={ds_name:14s} "
+                                  f"m={ratio:.2f} me={max_edges} w={w} | "
+                                  f"{pats:4d}p / {sec:.3f}s")
 
     _plot_all(csv_path, fig_dir)
     print(f"\nDone. CSV: {csv_path}\nFigures: {fig_dir}")

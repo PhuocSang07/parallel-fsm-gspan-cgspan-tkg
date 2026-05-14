@@ -1,17 +1,33 @@
-"""Parallel TKG: task-parallel and data-parallel variants.
+"""Parallel TKG: hybrid sequential-threshold + parallel-mining.
 
-Strategy (matches validation decision): mine the full frequent pattern set
-via `gspan_parallel` at a low minsup floor, then keep the top-k by support
-with tie-safe inclusion (all patterns with support ≥ threshold[k]).
+Naive parallel TKG that re-mines from minsup=1 loses sequential TKG's
+dynamic-minsup pruning advantage and runs MUCH slower (10–100×) than
+sequential TKG on every dataset we've tested. The pruning is intrinsic
+to TKG's algorithm: it processes patterns in support-descending order
+and raises minsup as the top-k result set fills.
 
-This LOSES sequential TKG's dynamic-minsup pruning advantage. Expect lower
-speedup than gSpan — documented in the report as an expected finding, not
-a failure.
+This module uses a HYBRID approach:
 
-Brute-force minsup=1 is correct (downward closure: every top-k pattern is
-reachable at any minsup ≤ threshold[k]) but expensive on large DBs. We
-accept the trade-off for parallel variants; sequential TKG remains the
-fast path.
+  1. Run sequential `tkg(graphs, k)` to get the final dynamic threshold
+     τ = min_support of the top-k set. Sequential TKG is fast because
+     its pruning works.
+  2. Mine all frequent patterns at `minsup = τ` via gspan_parallel.
+     This is the heavy lifting — parallelized.
+  3. Apply tie-safe top-k filter on the result.
+
+Correctness sketch: every pattern in TKG's top-k output has support ≥ τ.
+gSpan-at-minsup=τ exhaustively enumerates ALL frequent patterns with
+support ≥ τ (downward closure). The intersection is exactly TKG's output.
+
+Trade-off (honestly): sequential phase 1 is on the critical path, so
+overall speedup is Amdahl-bounded by (T_total - T_seq_tkg) / T_total.
+On large DBs where mining-at-τ dominates, this still gives meaningful
+parallel speedup. On small DBs where sequential TKG already runs in
+milliseconds, parallel overhead dominates and parallel will lose —
+expected and documented.
+
+A `minsup_floor` override is available for benchmarking the brute-force
+variant (kept for the report's comparative analysis).
 """
 
 from __future__ import annotations
@@ -20,7 +36,7 @@ from typing import List, Optional
 
 from src.common.graph import Graph
 from src.gspan.gspan_parallel import gspan_data_parallel, gspan_task_parallel
-from src.tkg.tkg import TopKPattern
+from src.tkg.tkg import TopKPattern, tkg
 
 
 def _topk_from_frequent(freq_patterns, k: int) -> List[TopKPattern]:
@@ -29,10 +45,7 @@ def _topk_from_frequent(freq_patterns, k: int) -> List[TopKPattern]:
         return []
 
     supports = sorted((p.support for p in freq_patterns), reverse=True)
-    if len(supports) <= k:
-        threshold = supports[-1]
-    else:
-        threshold = supports[k - 1]
+    threshold = supports[-1] if len(supports) <= k else supports[k - 1]
 
     out: List[TopKPattern] = []
     for p in freq_patterns:
@@ -45,9 +58,18 @@ def _topk_from_frequent(freq_patterns, k: int) -> List[TopKPattern]:
                     vertex_label=p.vertex_label,
                 )
             )
-    # Stable order matching sequential `tkg()` final sort
-    out.sort(key=lambda p: (-p.support, p.dfs_code))
+    out.sort(key=lambda x: (-x.support, x.dfs_code))
     return out
+
+
+def _threshold_from_sequential_tkg(
+    graphs: List[Graph], k: int, max_edges: Optional[int]
+) -> int:
+    """Run sequential TKG and return its final dynamic threshold τ."""
+    seq_topk = tkg(graphs, k=k, max_edges=max_edges)
+    if not seq_topk:
+        return 1
+    return min(p.support for p in seq_topk)
 
 
 def tkg_task_parallel(
@@ -55,10 +77,18 @@ def tkg_task_parallel(
     k: int,
     max_edges: Optional[int] = None,
     workers: int = 4,
-    minsup_floor: int = 1,
+    minsup_floor: Optional[int] = None,
     include_single_vertices: bool = True,
 ) -> List[TopKPattern]:
-    """Task-parallel TKG: gSpan-task-parallel mine + top-k tie-safe filter."""
+    """Task-parallel TKG (hybrid sequential-threshold + parallel mining).
+
+    Set `minsup_floor` to override the sequential-derived threshold and
+    force the brute-force variant (e.g. minsup_floor=1 mines everything
+    parallel; useful for the comparison column in the report).
+    """
+    if minsup_floor is None:
+        minsup_floor = _threshold_from_sequential_tkg(graphs, k, max_edges)
+
     freq = gspan_task_parallel(
         graphs,
         minsup=minsup_floor,
@@ -74,11 +104,14 @@ def tkg_data_parallel(
     k: int,
     max_edges: Optional[int] = None,
     workers: int = 4,
-    minsup_floor: int = 1,
+    minsup_floor: Optional[int] = None,
     local_minsup_ratio: float = 0.5,
     include_single_vertices: bool = True,
 ) -> List[TopKPattern]:
-    """Data-parallel TKG: gSpan-data-parallel mine + top-k tie-safe filter."""
+    """Data-parallel TKG (hybrid sequential-threshold + parallel mining)."""
+    if minsup_floor is None:
+        minsup_floor = _threshold_from_sequential_tkg(graphs, k, max_edges)
+
     freq = gspan_data_parallel(
         graphs,
         minsup=minsup_floor,

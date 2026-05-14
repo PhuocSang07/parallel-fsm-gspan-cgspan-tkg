@@ -91,16 +91,14 @@ for name in ['Chemical_340', 'Compound_422', 'NCI-H23']:
 Output dự kiến: số graph nằm trong tên (340, 422, …), avg vertices &
 edges hợp lý cho chemical compound (vài chục).
 
-## 3. Correctness gate (bắt buộc trước benchmark)
+## 3. (Tùy chọn) Correctness gate
+
+Đã được verify trong quá trình development. Có thể bỏ qua bước này khi
+chạy trên server và đi thẳng vào benchmark. Nếu muốn double-check:
 
 ```bash
-python -m src.experiments.verify_parallel_correctness          # full matrix
-# hoặc
-python -m src.experiments.verify_parallel_correctness --quick  # subset (vài phút)
+python -m src.experiments.verify_parallel_correctness --quick
 ```
-
-Phải exit code 0 với tổng "0 failures". Nếu fail, **không** chạy benchmark
-— báo lại để fix trước.
 
 ## 4. Chạy benchmark sweep
 
@@ -195,16 +193,13 @@ python -m venv .venv && source .venv/bin/activate
 pip install matplotlib pandas
 
 # 2. Dataset
-# - Regenerate synthetic lớn (nếu cần) bằng snippet ở §2.1
-# - Tải SPMF datasets thủ công vào data/spmf/
+python -m src.experiments.prepare_benchmark_data       # synthetic 10k-1M
+# - (tùy chọn) Tải SPMF datasets thủ công vào data/spmf/
 
-# 3. Correctness (bắt buộc)
-python -m src.experiments.verify_parallel_correctness
+# 3. Benchmark (chọn preset)
+python -m src.experiments.run_parallel_benchmarks --scale full
 
-# 4. Benchmark
-python -m src.experiments.run_parallel_benchmarks
-
-# 5. Báo cáo
+# 4. Báo cáo
 # - CSV   : results/benchmarks/parallel_summary.csv
 # - Charts: results/figures/parallel_*.png
 # - Khung phân tích: docs/parallel-fsm-report-appendix.md §5

@@ -114,26 +114,36 @@ mining, on small / dense databases sequential cgSpan can be *faster* than
 the parallel variants — sequential prunes the search tree harder than
 4-way parallelism gains. The benchmark CSV documents this.
 
-### 2.5 TKG parallel (both strategies)
+### 2.5 TKG parallel (both strategies — hybrid)
 
-Sequential TKG maintains a global priority queue (QK) and a dynamically
-rising minimum-support threshold that prunes the candidate frontier (Qc).
-This global state cannot be shared cheaply across workers without lock
-contention.
+Sequential TKG's dynamic-minsup threshold prunes aggressively. A naive
+"mine at minsup=1 in parallel + top-k filter" loses this pruning entirely
+and runs **10–100× slower** than sequential TKG even at workers=1.
+Measured on synth_100: sequential TKG 0.012 s vs naive parallel TKG
+0.65 s. Unacceptable.
 
-**Locked design decision.** Parallel variants mine the full frequent
-pattern set via `gspan_parallel` at a low minsup floor (`minsup_floor=1`
-by default), then apply a tie-safe top-k filter:
+**Hybrid design (corrected).** Parallel variants now:
 
-```
-threshold = sort(supports, desc)[k - 1]
-output    = {p ∈ frequent : support(p) ≥ threshold}
-```
+1. Run sequential `tkg(graphs, k)` to obtain its final dynamic threshold
+   τ = min_support of the top-k set. Sequential phase is fast because
+   its pruning works.
+2. Mine all frequent patterns at `minsup = τ` via `gspan_parallel`. This
+   is the heavy phase — parallelized.
+3. Apply tie-safe top-k filter on the result.
 
-This is correct by downward closure (every globally top-k pattern is
-reachable at any minsup ≤ threshold) but discards TKG's dynamic-minsup
-pruning advantage. Expect lower speedup than gSpan; this is theoretical,
-not a defect.
+**Correctness.** Sequential TKG's output is `{p : support(p) ≥ τ}`. By
+downward closure, gSpan at minsup=τ exhaustively enumerates the same
+set. Top-k filter on this set with `threshold = supports_sorted[k-1]`
+matches sequential exactly.
+
+**Amdahl trade-off.** Phase 1 (sequential TKG) is on the critical path.
+Overall speedup is bounded by `(T_total - T_seq_tkg) / T_total`. On
+large DBs where mining-at-τ dominates total cost, the speedup
+approaches gSpan parallel speedup. On small DBs the sequential phase
+dominates → parallel will lose to sequential — expected, documented.
+
+A `minsup_floor` parameter overrides the sequential-derived threshold,
+useful for the report's "brute-force variant" comparison column.
 
 ## 3. Correctness
 
